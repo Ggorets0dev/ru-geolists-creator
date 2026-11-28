@@ -26,25 +26,64 @@ static size_t writeToFileCallback(void* contents, size_t size, size_t nmemb, voi
     return totalSize;
 }
 
+NetUtils::CurlSession::CurlSession()
+    : handle_(curl_easy_init()) {}
+
+NetUtils::CurlSession::~CurlSession() {
+    if (handle_) {
+        curl_easy_cleanup(static_cast<CURL*>(handle_));
+        handle_ = nullptr;
+    }
+}
+
+NetUtils::CurlSession::CurlSession(CurlSession&& other) noexcept
+    : handle_(other.handle_) {
+    other.handle_ = nullptr;
+}
+
+NetUtils::CurlSession& NetUtils::CurlSession::operator=(CurlSession&& other) noexcept {
+    if (this != &other) {
+        if (handle_) {
+            curl_easy_cleanup(static_cast<CURL*>(handle_));
+        }
+        handle_ = other.handle_;
+        other.handle_ = nullptr;
+    }
+    return *this;
+}
+
 // Curl guard (RAII)
 struct CurlResourceGuard {
     CURL* curl;
+    bool ownsCurl;
     curl_slist* headers;
 
-    CurlResourceGuard(CURL* c) : curl(c), headers(nullptr) {}
+    CurlResourceGuard(CURL* c, const bool owns = true) : curl(c), ownsCurl(owns), headers(nullptr) {}
     ~CurlResourceGuard() {
         if (headers) curl_slist_free_all(headers);
-        if (curl) curl_easy_cleanup(curl);
+        if (curl) {
+            if (ownsCurl) {
+                curl_easy_cleanup(curl);
+            } else {
+                curl_easy_reset(curl);
+            }
+        }
     }
 };
 
-static bool isUrlAccessible(const std::string& url, const char* httpHeader = nullptr, long* outResponseCode = nullptr) {
-    CURL* curl = curl_easy_init();
+static bool isUrlAccessible(const std::string& url, const char* httpHeader = nullptr, long* outResponseCode = nullptr,
+                            CURL* externalCurl = nullptr, CURLcode* outCurlCode = nullptr) {
+    const bool ownsCurl = (externalCurl == nullptr);
+    CURL* curl = ownsCurl ? curl_easy_init() : externalCurl;
     if (!curl) {
         throw CurlError(fmt::format("Failed to initialize cURL handle for URL '{}'", url), CURLE_FAILED_INIT);
     }
 
-    CurlResourceGuard guard(curl);
+    if (!ownsCurl) {
+        curl_easy_reset(curl);
+    }
+
+    CurlResourceGuard guard(curl, ownsCurl);
 
     long responseCode = 0;
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
@@ -65,6 +104,10 @@ static bool isUrlAccessible(const std::string& url, const char* httpHeader = nul
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &responseCode);
     }
 
+    if (outCurlCode) {
+        *outCurlCode = res;
+    }
+
     if (outResponseCode) {
         *outResponseCode = responseCode;
     }
@@ -72,18 +115,24 @@ static bool isUrlAccessible(const std::string& url, const char* httpHeader = nul
     return (res == CURLE_OK && responseCode >= 200 && responseCode < 400);
 }
 
-static void downloadFile(const std::string& url, const std::string& filePath, const char* httpHeader = nullptr) {
+static void downloadFile(const std::string& url, const std::string& filePath, const char* httpHeader = nullptr,
+                         CURL* externalCurl = nullptr) {
     std::ofstream outFile(filePath, std::ios::binary);
     if (!outFile.is_open()) {
         throw std::ios_base::failure(FILE_OPEN_ERROR_MSG + filePath);
     }
 
-    CURL* curl = curl_easy_init();
+    const bool ownsCurl = (externalCurl == nullptr);
+    CURL* curl = ownsCurl ? curl_easy_init() : externalCurl;
     if (!curl) {
         throw CurlError(fmt::format("Failed to initialize cURL handle for URL '{}'", url), CURLE_FAILED_INIT);
     }
 
-    CurlResourceGuard guard(curl);
+    if (!ownsCurl) {
+        curl_easy_reset(curl);
+    }
+
+    CurlResourceGuard guard(curl, ownsCurl);
     long responseCode = 0;
 
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
@@ -169,10 +218,18 @@ static std::string genGithubTokenHeader(const std::string& token) {
     return GITHUB_TOKEN_HEADER + token;
 }
 
-bool NetUtils::tryAccessUrl(const std::string& url, const char* httpHeader, long* outResponseCode) {
+bool NetUtils::tryAccessUrl(const std::string& url, const char* httpHeader, long* outResponseCode, CurlSession* session) {
+    CurlSession localSession;
+    CURL* sharedCurl = static_cast<CURL*>(session ? session->raw() : localSession.raw());
+
     long responseCode = 0;
+    CURLcode curlCode = CURLE_OK;
+
     for (unsigned int i = 0; i < gLibNetworkSettings.connectAttemptsCount; ++i) {
-        if (isUrlAccessible(url, httpHeader, &responseCode)) {
+        responseCode = 0;
+        curlCode = CURLE_OK;
+
+        if (isUrlAccessible(url, httpHeader, &responseCode, sharedCurl, &curlCode)) {
             if (outResponseCode) {
                 *outResponseCode = responseCode;
             }
@@ -185,6 +242,12 @@ bool NetUtils::tryAccessUrl(const std::string& url, const char* httpHeader, long
         if (responseCode > 0) {
             LOG_WARNING("Access attempt {}/{} failed for URL '{}' (HTTP {})",
                 attempt, maxAttempts, url, responseCode);
+            if (responseCode == 404) {
+                break;
+            }
+        } else if (curlCode != CURLE_OK) {
+            LOG_WARNING("Access attempt {}/{} failed for URL '{}': {}",
+                attempt, maxAttempts, url, curl_easy_strerror(curlCode));
         } else {
             LOG_WARNING("Access attempt {}/{} failed for URL '{}'",
                 attempt, maxAttempts, url);
@@ -214,15 +277,22 @@ bool NetUtils::tryDownloadFromGithub(const std::string& url, const std::string& 
     return tryDownloadFile(url, filePath);
 }
 
-bool NetUtils::getAsIpRangesUrls(const int asn, std::vector<std::string>& urls) {
+std::pair<std::string, std::string> NetUtils::makeAsIpRangesUrls(const int asn) {
     static const std::string apiTemplate = "https://raw.githubusercontent.com/ipverse/as-ip-blocks/refs/heads/master/as/{}/{}";
+    return {
+        fmt::format(apiTemplate, asn, "ipv4-aggregated.txt"),
+        fmt::format(apiTemplate, asn, "ipv6-aggregated.txt")
+    };
+}
 
-    const std::string urlv4 = fmt::format(apiTemplate, asn, "ipv4-aggregated.txt");
-    const std::string urlv6 = fmt::format(apiTemplate, asn, "ipv6-aggregated.txt");
+bool NetUtils::getAsIpRangesUrls(const int asn, std::vector<std::string>& urls, CurlSession* session) {
+    CurlSession localSession;
+    CurlSession* activeSession = session ? session : &localSession;
 
+    const auto [urlv4, urlv6] = makeAsIpRangesUrls(asn);
     long responseCode = 0;
 
-    bool status = isUrlAccessible(urlv4, nullptr, &responseCode);
+    bool status = tryAccessUrl(urlv4, nullptr, &responseCode, activeSession);
     if (status && responseCode == 200) {
         urls.push_back(urlv4);
     } else {
@@ -230,7 +300,7 @@ bool NetUtils::getAsIpRangesUrls(const int asn, std::vector<std::string>& urls) 
         return false;
     }
 
-    status = isUrlAccessible(urlv6, nullptr, &responseCode);
+    status = tryAccessUrl(urlv6, nullptr, &responseCode, activeSession);
     if (status && responseCode == 200) {
         urls.push_back(urlv6);
     } else {
@@ -323,11 +393,28 @@ std::string NetUtils::convertToGithubApi(const std::string& repoUrl) {
     throw std::invalid_argument("Invalid GitHub URL");
 }
 
-bool NetUtils::tryDownloadFile(const std::string& url, const std::string& filePath, const char* httpHeader) {
+bool NetUtils::tryDownloadFile(const std::string& url, const std::string& filePath, const char* httpHeader, CurlSession* session) {
+    CurlSession localSession;
+    CURL* sharedCurl = static_cast<CURL*>(session ? session->raw() : localSession.raw());
+
     for (unsigned int i = 0; i < gLibNetworkSettings.downloadAttemptCount; ++i) {
         try {
-            downloadFile(url, filePath, httpHeader);
+            downloadFile(url, filePath, httpHeader, sharedCurl);
             return true;
+        } catch (const CurlError& e) {
+            const unsigned int attempt = i + 1;
+            const unsigned int maxAttempts = gLibNetworkSettings.downloadAttemptCount;
+
+            LOG_WARNING("Download attempt {}/{} failed for '{}': {}", attempt, maxAttempts, url, e.what());
+
+            if (e.getHttpCode() == 404) {
+                break;
+            }
+
+            if (attempt < maxAttempts) {
+                LOG_WARNING("Retrying in {}s...", gLibNetworkSettings.downloadAttemptDelaySec);
+                std::this_thread::sleep_for(std::chrono::seconds(gLibNetworkSettings.downloadAttemptDelaySec));
+            }
         } catch (const std::exception& e) {
             const unsigned int attempt = i + 1;
             const unsigned int maxAttempts = gLibNetworkSettings.downloadAttemptCount;

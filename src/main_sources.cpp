@@ -301,32 +301,34 @@ bool Source::getData(std::vector<DownloadedSourcePair>& downloads) const {
             return false;
         }
 
-        std::vector<std::string> urls;
-        urls.reserve(this->asns->size() * 2); // IPv4 and IPv6 per each ASN
-
-        for (const int asn : *this->asns) {
-            NetUtils::getAsIpRangesUrls(asn, urls);
-        }
-
-        if (urls.empty()) {
-            LOG_WARNING("Failed to get data from AS source ID {} (API didnt return any file)");
-            return false;
-        }
-
         FS::Utils::Temp::SessionTempFileRegistry registry;
         const auto baseFile = registry.createTempFileDetached("lst");
-        for (const auto& asUrl : urls) {
-            const auto file = registry.createTempFile("lst");
+        NetUtils::CurlSession curlSession;
 
-            LOG_INFO("Trying to download AS IP CIDR list via url: {}", asUrl);
+        for (const int asn : *this->asns) {
+            const auto [urlv4, urlv6] = NetUtils::makeAsIpRangesUrls(asn);
 
-            if (const bool status = NetUtils::tryDownloadFile(asUrl, file.lock()->path, nullptr); !status) {
-                LOG_WARNING("Failed to get AS CIDR list at url: {}", asUrl);
-                return false;
+            {
+                const auto filev4 = registry.createTempFile("lst");
+                LOG_INFO("Trying to download AS IP CIDR list via url: {}", urlv4);
+                if (!NetUtils::tryDownloadFile(urlv4, filev4.lock()->path, nullptr, &curlSession)) {
+                    LOG_WARNING("Failed to get AS CIDR list at url: {} (IPv4)", urlv4);
+                    return false;
+                }
+                joinTwoFiles(baseFile->path, filev4.lock()->path);
+                LOG_INFO("Downloaded AS IP CIDR list via url: {}", urlv4);
             }
 
-            joinTwoFiles(baseFile->path, file.lock()->path);
-            LOG_INFO("Downloaded AS IP CIDR list via url: {}", asUrl);
+            {
+                const auto filev6 = registry.createTempFile("lst");
+                LOG_INFO("Trying to download AS IP CIDR list via url: {}", urlv6);
+                if (NetUtils::tryDownloadFile(urlv6, filev6.lock()->path, nullptr, &curlSession)) {
+                    joinTwoFiles(baseFile->path, filev6.lock()->path);
+                    LOG_INFO("Downloaded AS IP CIDR list via url: {}", urlv6);
+                } else {
+                    LOG_WARNING("Failed to get AS CIDR list at url: {} (IPv6)", urlv6);
+                }
+            }
         }
 
         downloads.emplace_back(this->id, baseFile->path);

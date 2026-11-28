@@ -140,22 +140,19 @@ void checkSourcesAvailability(const CmdArgs& args) {
                     isAccessed = false;
                 } else {
                     std::vector<std::string> urls;
-                    size_t accessedCount = 0;
+                    NetUtils::CurlSession curlSession;
 
                     urls.reserve(source.asns->size() * 2);
                     for (const int asn : *source.asns) {
-                        const bool status = NetUtils::getAsIpRangesUrls(asn, urls);
+                        const bool status = NetUtils::getAsIpRangesUrls(asn, urls, &curlSession);
                         if (!status) {
                             LOG_WARNING("Failed to retrieve CIDR URLs for ASN {}", asn);
                             urls.clear();
                             break;
                         }
                     }
-                    for (const auto& url : urls) {
-                        accessedCount += NetUtils::tryAccessUrl(url);
-                    }
 
-                    isAccessed = (accessedCount != 0);
+                    isAccessed = !urls.empty();
                 }
             }
 

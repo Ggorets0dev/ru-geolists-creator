@@ -1,6 +1,7 @@
 #ifndef FILTER_HPP
 #define FILTER_HPP
 
+#include <optional>
 #include <string>
 #include <fs_utils.hpp>
 
@@ -16,6 +17,10 @@ void parseAddressFile(const fs::path& path, NetTypes::ListIPvxPair& listsPair);
 bool isUrl(const std::string& str);
 
 void filterDownloadsByWhitelist(const std::vector<DownloadedSourcePair>& downloadedFiles);
+
+bool isValidDomain(const std::string& domain);
+
+std::optional<std::string> extractDomainFromLine(const std::string& line);
 
 bool extractDomainsInPlace(const std::string& filePath);
 

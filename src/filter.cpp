@@ -3,6 +3,8 @@
 #include <iostream>
 #include <string>
 #include <regex>
+#include <algorithm>
+#include <cctype>
 
 #include "filter.hpp"
 #include "log.hpp"
@@ -296,6 +298,74 @@ void filterDownloadsByWhitelist(const std::vector<DownloadedSourcePair>& downloa
     }
 }
 
+bool isValidDomain(const std::string& domain) {
+    if (domain.empty() || domain.size() > 253) {
+        return false;
+    }
+
+    size_t labelStart = 0;
+    size_t labelCount = 0;
+    size_t lastDot = std::string::npos;
+
+    for (size_t i = 0; i <= domain.size(); ++i) {
+        if (i == domain.size() || domain[i] == '.') {
+            const size_t len = i - labelStart;
+            if (len == 0 || len > 63) {
+                return false;
+            }
+            if (domain[labelStart] == '-' || domain[i - 1] == '-') {
+                return false;
+            }
+            ++labelCount;
+            if (i < domain.size()) {
+                lastDot = i;
+            }
+            labelStart = i + 1;
+        } else {
+            const unsigned char c = static_cast<unsigned char>(domain[i]);
+            if (!std::isalnum(c) && c != '-') {
+                return false;
+            }
+        }
+    }
+
+    if (labelCount < 2 || lastDot == std::string::npos) {
+        return false;
+    }
+
+    const size_t tldLen = domain.size() - lastDot - 1;
+    if (tldLen < 2 || tldLen > 63) {
+        return false;
+    }
+    for (size_t i = lastDot + 1; i < domain.size(); ++i) {
+        if (!std::isalpha(static_cast<unsigned char>(domain[i]))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+std::optional<std::string> extractDomainFromLine(const std::string& line) {
+    if (line.empty() || line[0] == '!' || line[0] == '#') {
+        return std::nullopt;
+    }
+
+    static const std::regex kDomainSearcher(
+        R"(([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63})"
+    );
+
+    std::smatch match;
+    if (std::regex_search(line, match, kDomainSearcher)) {
+        std::string found = match.str();
+        std::transform(found.begin(), found.end(), found.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return found;
+    }
+
+    return std::nullopt;
+}
+
 bool extractDomainsInPlace(const std::string& filePath) {
     if (!fs::exists(filePath)) {
         LOG_ERROR("File does not exist: {}", filePath);
@@ -309,20 +379,10 @@ bool extractDomainsInPlace(const std::string& filePath) {
     }
 
     std::set<std::string> domains;
-    static const std::regex kDomainSearcher(R"(([a-zA-Z0-9-]+\.)+[a-zA-Z]{2,63})");
-
     std::string line;
     while (std::getline(inputFile, line)) {
-        if (line.empty() || line[0] == '!' || line[0] == '#') {
-            continue;
-        }
-
-        std::smatch match;
-        if (std::regex_search(line, match, kDomainSearcher)) {
-            std::string found = match.str();
-            std::transform(found.begin(), found.end(), found.begin(),
-                           [](unsigned char c){ return std::tolower(c); });
-            domains.insert(found);
+        if (auto found = extractDomainFromLine(line); found.has_value()) {
+            domains.insert(std::move(*found));
         }
     }
     inputFile.close();

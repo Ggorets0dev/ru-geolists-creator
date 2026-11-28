@@ -3,6 +3,11 @@
 #include "json_io.hpp"
 #include "url_handle.hpp"
 #include "fs_utils_temp.hpp"
+#include "filter.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <fstream>
 
 #define DLC_API_LAST_RELEASE_URL    "https://api.github.com/repos/v2fly/domain-list-community/releases/latest"
 
@@ -69,6 +74,15 @@ bool clearDlcDataSection(std::string dlcRootPath) {
     return true;
 }
 
+static std::string trimWhitespace(const std::string& str) {
+    const size_t first = str.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) {
+        return "";
+    }
+    const size_t last = str.find_last_not_of(" \t\r\n");
+    return str.substr(first, last - first + 1);
+}
+
 bool addDomainSource(const std::string& dlcRootPath, const fs::path& sourceFilePath, const std::string& section) {
     fs::path newFilePath = dlcRootPath;
 
@@ -76,11 +90,58 @@ bool addDomainSource(const std::string& dlcRootPath, const fs::path& sourceFileP
     newFilePath /= section;
     newFilePath.replace_extension("");
 
-    try {
-        fs::copy(sourceFilePath, newFilePath);
-    } catch (const fs::filesystem_error& e) {
-        LOG_ERROR("Filesystem error:" + std::string(e.what()));
+    std::ifstream inFile(sourceFilePath);
+    if (!inFile.is_open()) {
+        LOG_ERROR("Failed to open domain source file for reading: " + sourceFilePath.string());
         return false;
+    }
+
+    std::ofstream outFile(newFilePath, std::ios::trunc);
+    if (!outFile.is_open()) {
+        LOG_ERROR("Failed to open DLC domain target file for writing: " + newFilePath.string());
+        return false;
+    }
+
+    std::string line;
+    size_t fixedCount = 0;
+    size_t skippedCount = 0;
+
+    while (std::getline(inFile, line)) {
+        std::string trimmed = trimWhitespace(line);
+        if (trimmed.empty() || trimmed[0] == '#' || trimmed[0] == '!') {
+            continue;
+        }
+
+        if (trimmed.rfind("keyword:", 0) == 0 || trimmed.rfind("regexp:", 0) == 0) {
+            outFile << trimmed << '\n';
+            continue;
+        }
+
+        std::string prefix;
+        std::string value = trimmed;
+        if (trimmed.rfind("domain:", 0) == 0) {
+            prefix = "domain:";
+            value = trimWhitespace(trimmed.substr(7));
+        } else if (trimmed.rfind("full:", 0) == 0) {
+            prefix = "full:";
+            value = trimWhitespace(trimmed.substr(5));
+        }
+
+        if (isValidDomain(value)) {
+            std::transform(value.begin(), value.end(), value.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            outFile << prefix << value << '\n';
+        } else if (auto extracted = extractDomainFromLine(value); extracted.has_value()) {
+            outFile << prefix << *extracted << '\n';
+            ++fixedCount;
+        } else {
+            ++skippedCount;
+        }
+    }
+
+    if (fixedCount > 0 || skippedCount > 0) {
+        LOG_WARNING("Sanitized domain source [{}]: fixed {} entries, skipped {} invalid entries",
+                    section, fixedCount, skippedCount);
     }
 
     return true;

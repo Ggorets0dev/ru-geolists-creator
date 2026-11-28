@@ -1,16 +1,16 @@
 {
-    "name": "RGLC Development (ARM64)",
-    "image": "rglc-builder:arm64",
+    "name": "RGLC Development (AMD64)",
+    "image": "rglc-builder:amd64",
 
     "runArgs": [
-        "--platform=linux/arm64"
+        "--platform=linux/amd64"
     ],
 
     "workspaceFolder": "/src",
     "workspaceMount": "source=${localWorkspaceFolder},target=/src,type=bind",
 
     "mounts": [
-        "source=rglc-conan-cache-arm64,target=/root/.conan2,type=volume"
+        "source=rglc-conan-cache-amd64,target=/root/.conan2,type=volume"
     ],
 
     "customizations": {
@@ -21,9 +21,14 @@
                 "twxs.cmake"
             ],
             "settings": {
-                "cmake.buildDirectory": "${workspaceFolder}/build-release-aarch64",
+                "C_Cpp.default.compileCommands": "${workspaceFolder}/compile_commands.json",
+                "C_Cpp.default.cppStandard": "c++17",
+                "C_Cpp.default.cStandard": "c11",
+                "C_Cpp.intelliSenseEngine": "default",
+                "cmake.buildDirectory": "${workspaceFolder}/build-release-x86_64",
+                "cmake.ctest.testExplorerIntegrationEnabled": false,
                 "cmake.configureSettings": {
-                    "CMAKE_TOOLCHAIN_FILE": "${workspaceFolder}/build-release-aarch64/build/Release/generators/conan_toolchain.cmake"
+                    "CMAKE_TOOLCHAIN_FILE": "${workspaceFolder}/build-release-x86_64/build/Release/generators/conan_toolchain.cmake"
                 }
             }
         }

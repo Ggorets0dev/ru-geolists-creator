@@ -337,13 +337,20 @@ TEST_CASE("lengthv6ToBitset produces correct mask", "[ipv6]") {
     }
 }
 
+TEST_CASE("makeAsIpRangesUrls", "[ipv4][ipv6][valid]") {
+    const auto [v4, v6] = NetUtils::makeAsIpRangesUrls(13335);
+    REQUIRE(v4 == "https://raw.githubusercontent.com/ipverse/as-ip-blocks/refs/heads/master/as/13335/ipv4-aggregated.txt");
+    REQUIRE(v6 == "https://raw.githubusercontent.com/ipverse/as-ip-blocks/refs/heads/master/as/13335/ipv6-aggregated.txt");
+}
+
 TEST_CASE("getAsIpRangesUrls", "[ipv4][ipv6][valid]") {
     std::vector<std::string> urls;
+    NetUtils::CurlSession session;
     bool status;
 
     const int cloudflareASN = 13335;
 
-    status = NetUtils::getAsIpRangesUrls(cloudflareASN, urls);
+    status = NetUtils::getAsIpRangesUrls(cloudflareASN, urls, &session);
 
     REQUIRE(status == true);
     REQUIRE(urls.size() == 2);
