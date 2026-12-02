@@ -6,5 +6,5 @@ set -e
 # ===============
 # GLOBAL PROJECT VARIABLES (SETTINGS)
 
-SI_PROJECT_VERSION="1.2.2"
+SI_PROJECT_VERSION="1.2.3"
 # ==============

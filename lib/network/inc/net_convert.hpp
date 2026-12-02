@@ -2,6 +2,8 @@
 #define NET_CONVERT_HPP
 
 #include <arpa/inet.h>
+#include <optional>
+#include <string>
 
 #include "net_types_base.hpp"
 
@@ -9,6 +11,8 @@ namespace NetUtils::Convert {
     bool parseIPv4(const std::string& ip, NetTypes::IPv4Subnet& out);
 
     bool parseIPv6(const std::string& ip, NetTypes::IPv6Subnet& out);
+
+    std::optional<std::string> normalizeIpCidr(const std::string& rawLine);
 
     NetTypes::bitsetIPv4 inetv4ToBitset(const in_addr& a);
 

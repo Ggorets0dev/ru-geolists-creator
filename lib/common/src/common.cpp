@@ -21,3 +21,12 @@ std::string genRandomDigits(const size_t N) {
 
     return std::to_string(dist(rng));
 }
+
+std::string trimWhitespace(const std::string& str) {
+    const size_t first = str.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) {
+        return "";
+    }
+    const size_t last = str.find_last_not_of(" \t\r\n");
+    return str.substr(first, last - first + 1);
+}

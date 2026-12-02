@@ -1,12 +1,11 @@
 #include "dlc_toolchain.hpp"
+#include "common.hpp"
 #include "log.hpp"
 #include "json_io.hpp"
 #include "url_handle.hpp"
 #include "fs_utils_temp.hpp"
 #include "filter.hpp"
 
-#include <algorithm>
-#include <cctype>
 #include <fstream>
 
 #define DLC_API_LAST_RELEASE_URL    "https://api.github.com/repos/v2fly/domain-list-community/releases/latest"
@@ -74,15 +73,6 @@ bool clearDlcDataSection(std::string dlcRootPath) {
     return true;
 }
 
-static std::string trimWhitespace(const std::string& str) {
-    const size_t first = str.find_first_not_of(" \t\r\n");
-    if (first == std::string::npos) {
-        return "";
-    }
-    const size_t last = str.find_last_not_of(" \t\r\n");
-    return str.substr(first, last - first + 1);
-}
-
 bool addDomainSource(const std::string& dlcRootPath, const fs::path& sourceFilePath, const std::string& section) {
     fs::path newFilePath = dlcRootPath;
 
@@ -107,35 +97,34 @@ bool addDomainSource(const std::string& dlcRootPath, const fs::path& sourceFileP
     size_t skippedCount = 0;
 
     while (std::getline(inFile, line)) {
-        std::string trimmed = trimWhitespace(line);
+        const std::string trimmed = trimWhitespace(line);
         if (trimmed.empty() || trimmed[0] == '#' || trimmed[0] == '!') {
             continue;
         }
 
-        if (trimmed.rfind("keyword:", 0) == 0 || trimmed.rfind("regexp:", 0) == 0) {
-            outFile << trimmed << '\n';
+        const auto parsed = parseDomainRule(trimmed);
+        if (!parsed.has_value()) {
+            ++skippedCount;
             continue;
         }
 
-        std::string prefix;
-        std::string value = trimmed;
-        if (trimmed.rfind("domain:", 0) == 0) {
-            prefix = "domain:";
-            value = trimWhitespace(trimmed.substr(7));
-        } else if (trimmed.rfind("full:", 0) == 0) {
-            prefix = "full:";
-            value = trimWhitespace(trimmed.substr(5));
+        if (parsed->wasFixed) {
+            ++fixedCount;
         }
 
-        if (isValidDomain(value)) {
-            std::transform(value.begin(), value.end(), value.begin(),
-                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            outFile << prefix << value << '\n';
-        } else if (auto extracted = extractDomainFromLine(value); extracted.has_value()) {
-            outFile << prefix << *extracted << '\n';
-            ++fixedCount;
-        } else {
-            ++skippedCount;
+        switch (parsed->type) {
+            case ParsedDomainRule::Type::DOMAIN:
+                outFile << "domain:" << parsed->value << '\n';
+                break;
+            case ParsedDomainRule::Type::FULL:
+                outFile << "full:" << parsed->value << '\n';
+                break;
+            case ParsedDomainRule::Type::KEYWORD:
+                outFile << "keyword:" << parsed->value << '\n';
+                break;
+            case ParsedDomainRule::Type::REGEXP:
+                outFile << "regexp:" << parsed->value << '\n';
+                break;
         }
     }
 

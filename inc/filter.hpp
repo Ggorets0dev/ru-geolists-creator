@@ -18,9 +18,24 @@ bool isUrl(const std::string& str);
 
 void filterDownloadsByWhitelist(const std::vector<DownloadedSourcePair>& downloadedFiles);
 
+struct ParsedDomainRule {
+    enum class Type {
+        DOMAIN,
+        FULL,
+        KEYWORD,
+        REGEXP
+    };
+
+    Type type;
+    std::string value;
+    bool wasFixed = false;
+};
+
 bool isValidDomain(const std::string& domain);
 
 std::optional<std::string> extractDomainFromLine(const std::string& line);
+
+std::optional<ParsedDomainRule> parseDomainRule(const std::string& rawLine);
 
 bool extractDomainsInPlace(const std::string& filePath);
 

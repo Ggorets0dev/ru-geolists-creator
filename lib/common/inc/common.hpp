@@ -68,4 +68,6 @@ void removeListItemsForInxs(std::forward_list<T>& lst, const std::forward_list<u
 
 std::string genRandomDigits(size_t N);
 
+std::string trimWhitespace(const std::string& str);
+
 #endif // COMMON_HPP

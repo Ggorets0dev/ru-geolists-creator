@@ -2,8 +2,11 @@
 #include "libnetwork_settings.hpp"
 #include "net_types_base.hpp"
 #include "bgp_parse.hpp"
+#include "common.hpp"
 #include "log.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdint>
 
 using namespace NetTypes;
@@ -27,7 +30,17 @@ static bool parseSubnetIP(const std::string& ip, T& outIPVx) {
 
     if (pos != std::string::npos) {
         // Subnet is specified
-        buffer = std::stoi(ip.substr(pos + 1, 2));
+        const std::string prefixStr = trimWhitespace(ip.substr(pos + 1));
+        if (prefixStr.empty() || prefixStr.size() > 3 ||
+            !std::all_of(prefixStr.begin(), prefixStr.end(),
+                         [](unsigned char c) { return std::isdigit(c) != 0; })) {
+            return false;
+        }
+
+        buffer = std::stoi(prefixStr);
+        if (buffer < 0 || buffer > static_cast<int>(size)) {
+            return false;
+        }
 
         for (int i(0); i < buffer; ++i) {
             outIPVx.mask.set(size - 1 - i);
@@ -69,7 +82,7 @@ static bool parseSubnetIP(const std::string& ip, T& outIPVx) {
         }
     }
 
-    if (outIPVx.mask.count() == 0) {
+    if (pos == std::string::npos && outIPVx.mask.count() == 0) {
         outIPVx.mask.set();
     }
 
@@ -243,4 +256,87 @@ bool Convert::parseIPv6(const std::string& ip, IPv6Subnet& out) {
     }
 
     return parseSubnetIP(ip, out);
+}
+
+std::optional<std::string> Convert::normalizeIpCidr(const std::string& rawLine) {
+    std::string line = rawLine;
+
+    // Strip inline comments (#, ;, //)
+    size_t commentPos = line.find_first_of("#;");
+    if (const size_t slashComment = line.find("//"); slashComment != std::string::npos) {
+        commentPos = std::min(commentPos, slashComment);
+    }
+    if (commentPos != std::string::npos) {
+        line.erase(commentPos);
+    }
+
+    line = trimWhitespace(line);
+    if (line.empty()) {
+        return std::nullopt;
+    }
+
+    std::string addrPart = line;
+    int prefix = -1;
+    bool hasSlash = false;
+
+    if (const size_t slashPos = line.find('/'); slashPos != std::string::npos) {
+        hasSlash = true;
+        addrPart = trimWhitespace(line.substr(0, slashPos));
+        const std::string prefixStr = trimWhitespace(line.substr(slashPos + 1));
+
+        if (prefixStr.empty() || prefixStr.size() > 3 ||
+            !std::all_of(prefixStr.begin(), prefixStr.end(),
+                         [](unsigned char c) { return std::isdigit(c) != 0; })) {
+            return std::nullopt;
+        }
+        prefix = std::stoi(prefixStr);
+    }
+
+    in_addr v4{};
+    if (inet_pton(AF_INET, addrPart.c_str(), &v4) == 1) {
+        if (!hasSlash) {
+            prefix = 32;
+        } else if (prefix < 0 || prefix > 32) {
+            return std::nullopt;
+        }
+
+        const uint32_t addrHost = ntohl(v4.s_addr);
+        const uint32_t mask = (prefix == 0) ? 0u : (~0u << (32 - prefix));
+        v4.s_addr = htonl(addrHost & mask);
+
+        char buf[INET_ADDRSTRLEN] = {};
+        if (!inet_ntop(AF_INET, &v4, buf, sizeof(buf))) {
+            return std::nullopt;
+        }
+        return std::string(buf) + "/" + std::to_string(prefix);
+    }
+
+    in6_addr v6{};
+    if (inet_pton(AF_INET6, addrPart.c_str(), &v6) == 1) {
+        if (!hasSlash) {
+            prefix = 128;
+        } else if (prefix < 0 || prefix > 128) {
+            return std::nullopt;
+        }
+
+        int fullBytes = prefix / 8;
+        const int remBits = prefix % 8;
+        if (fullBytes < 16) {
+            if (remBits > 0) {
+                v6.s6_addr[fullBytes] &= static_cast<uint8_t>(0xFFu << (8 - remBits));
+                ++fullBytes;
+            }
+            for (int i = fullBytes; i < 16; ++i) {
+                v6.s6_addr[i] = 0;
+            }
+        }
+
+        char buf[INET6_ADDRSTRLEN] = {};
+        if (!inet_ntop(AF_INET6, &v6, buf, sizeof(buf))) {
+            return std::nullopt;
+        }
+        return std::string(buf) + "/" + std::to_string(prefix);
+    }
+
+    return std::nullopt;
 }

@@ -63,3 +63,11 @@ TEST_CASE("removeListItemsForInxs works correctly", "[common][idx]")
         REQUIRE(list.empty());
     }
 }
+
+TEST_CASE("trimWhitespace trims spaces, tabs and newlines", "[common][str]")
+{
+    REQUIRE(trimWhitespace("  hello  ") == "hello");
+    REQUIRE(trimWhitespace("\t\r\nhello world\n\t ") == "hello world");
+    REQUIRE(trimWhitespace("   \t\r\n  ").empty());
+    REQUIRE(trimWhitespace("").empty());
+}

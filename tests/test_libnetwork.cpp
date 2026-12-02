@@ -355,3 +355,34 @@ TEST_CASE("getAsIpRangesUrls", "[ipv4][ipv6][valid]") {
     REQUIRE(status == true);
     REQUIRE(urls.size() == 2);
 }
+
+TEST_CASE("parseIPv6: 3-digit prefix /128 and invalid prefix", "[ipv6]") {
+    DisableParseBGP dp;
+
+    NetTypes::IPv6Subnet sub;
+    REQUIRE(NetUtils::Convert::parseIPv6("2001:db8::1/128", sub) == true);
+    REQUIRE(sub.mask.count() == 128);
+
+    REQUIRE(NetUtils::Convert::parseIPv6("2001:db8::1/129", sub) == false);
+    REQUIRE(NetUtils::Convert::parseIPv6("2001:db8::1/abc", sub) == false);
+}
+
+TEST_CASE("normalizeIpCidr: IPv4, IPv6, comments, invalid", "[ipv4][ipv6]") {
+    using NetUtils::Convert::normalizeIpCidr;
+
+    REQUIRE(normalizeIpCidr("192.168.1.1") == "192.168.1.1/32");
+    REQUIRE(normalizeIpCidr("192.168.1.55/24") == "192.168.1.0/24");
+    REQUIRE(normalizeIpCidr("0.0.0.0/0") == "0.0.0.0/0");
+    REQUIRE(normalizeIpCidr("  10.0.0.1/8 # inline comment  ") == "10.0.0.0/8");
+    REQUIRE(normalizeIpCidr("10.0.0.1/8 // comment") == "10.0.0.0/8");
+
+    REQUIRE(normalizeIpCidr("2001:db8::1") == "2001:db8::1/128");
+    REQUIRE(normalizeIpCidr("2001:db8:0:0:1::/64") == "2001:db8::/64");
+    REQUIRE(normalizeIpCidr("::/0") == "::/0");
+
+    REQUIRE_FALSE(normalizeIpCidr("192.168.1.1/33").has_value());
+    REQUIRE_FALSE(normalizeIpCidr("2001:db8::1/129").has_value());
+    REQUIRE_FALSE(normalizeIpCidr("not-an-ip").has_value());
+    REQUIRE_FALSE(normalizeIpCidr("# only comment").has_value());
+    REQUIRE_FALSE(normalizeIpCidr("   ").has_value());
+}

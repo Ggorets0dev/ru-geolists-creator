@@ -51,7 +51,7 @@ Temp::SessionTempFileRegistry::TempFilePtrS Temp::SessionTempFileRegistry::creat
 std::string Temp::SessionTempFileRegistry::getBasePrefix(const fs::path& filePath) {
     std::string filename = filePath.filename().string();
 
-    const size_t pos = filename.find('_');
+    const size_t pos = filename.rfind('_');
 
     if (pos != std::string::npos) {
         return filename.substr(0, pos);

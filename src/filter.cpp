@@ -366,6 +366,52 @@ std::optional<std::string> extractDomainFromLine(const std::string& line) {
     return std::nullopt;
 }
 
+std::optional<ParsedDomainRule> parseDomainRule(const std::string& rawLine) {
+    const std::string trimmed = trimWhitespace(rawLine);
+    if (trimmed.empty() || trimmed[0] == '#' || trimmed[0] == '!') {
+        return std::nullopt;
+    }
+
+    if (trimmed.rfind("keyword:", 0) == 0) {
+        std::string value = trimWhitespace(trimmed.substr(8));
+        if (value.empty()) {
+            return std::nullopt;
+        }
+        return ParsedDomainRule{ParsedDomainRule::Type::KEYWORD, std::move(value), false};
+    }
+
+    if (trimmed.rfind("regexp:", 0) == 0) {
+        std::string value = trimWhitespace(trimmed.substr(7));
+        if (value.empty()) {
+            return std::nullopt;
+        }
+        return ParsedDomainRule{ParsedDomainRule::Type::REGEXP, std::move(value), false};
+    }
+
+    ParsedDomainRule::Type type = ParsedDomainRule::Type::DOMAIN;
+    std::string value = trimmed;
+
+    if (trimmed.rfind("full:", 0) == 0) {
+        type = ParsedDomainRule::Type::FULL;
+        value = trimWhitespace(trimmed.substr(5));
+    } else if (trimmed.rfind("domain:", 0) == 0) {
+        type = ParsedDomainRule::Type::DOMAIN;
+        value = trimWhitespace(trimmed.substr(7));
+    }
+
+    if (isValidDomain(value)) {
+        std::transform(value.begin(), value.end(), value.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return ParsedDomainRule{type, std::move(value), false};
+    }
+
+    if (auto extracted = extractDomainFromLine(value); extracted.has_value()) {
+        return ParsedDomainRule{type, std::move(*extracted), true};
+    }
+
+    return std::nullopt;
+}
+
 bool extractDomainsInPlace(const std::string& filePath) {
     if (!fs::exists(filePath)) {
         LOG_ERROR("File does not exist: {}", filePath);
